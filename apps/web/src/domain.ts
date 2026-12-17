@@ -73,6 +73,19 @@ export const projectSchema = z.object({
   schemaVersion: z.literal(1),
   id,
   revision: z.number().int().nonnegative(),
+  branchOf: id.optional(),
+  graphPreset: z
+    .enum(["row-asc", "row-desc", "column-asc", "column-desc", "free"])
+    .optional(),
+  graphLayout: z
+    .array(
+      z.object({
+        ownerId: id,
+        x: z.number().min(-10000000).max(10000000),
+        y: z.number().min(-10000000).max(10000000),
+      }),
+    )
+    .optional(),
   name: z.string().min(1).max(200),
   description: z.string(),
   createdAt: z.string(),
@@ -423,6 +436,25 @@ export function setState(
   } else assertEditable(p, item, field !== "locked");
   item[field] = value;
 }
+export function removeTrashed(p: Project, id: string) {
+  const target = getItem(p, id);
+  if (!target?.trashed) throw new Error("Choose an item in the trash.");
+  assertEditable(p, target, true);
+  const ids = new Set([
+    id,
+    ...[...p.chapters, ...p.nodes]
+      .filter((x) => ancestors(p, x).some((a) => a.id === id))
+      .map((x) => x.id),
+  ]);
+  p.sections = p.sections.filter((x) => !ids.has(x.id));
+  p.chapters = p.chapters.filter((x) => !ids.has(x.id));
+  p.nodes = p.nodes.filter((x) => !ids.has(x.id));
+  p.notes = p.notes.filter((x) => !ids.has(x.ownerId));
+  if (p.annotations)
+    p.annotations = p.annotations.filter((x) => !ids.has(x.ownerId));
+  if (p.graphLayout)
+    p.graphLayout = p.graphLayout.filter((x) => !ids.has(x.ownerId));
+}
 export function detach(p: Project, n: StoryNode) {
   assertEditable(p, n);
   if (n.templateId) {
@@ -513,7 +545,7 @@ export function duplicateProject(p: Project) {
   };
   const result = replace(copy) as Project;
   result.revision = 0;
-  result.name += " (copy)";
+  result.name = result.name.slice(0, 193) + " (copy)";
   result.createdAt = result.updatedAt = new Date().toISOString();
   return result;
 }
@@ -637,9 +669,7 @@ export function demoProject(): Project {
   };
   p.sections[0].title = "Matthew 13";
   p.chapters[0].title = "The parable of the sower";
-  p.chapters.push(
-    newChapter(p.sections[0].id, "Jesus explains the parable"),
-  );
+  p.chapters.push(newChapter(p.sections[0].id, "Jesus explains the parable"));
   const first = p.chapters[0].id;
   p.nodes.push(
     newNode(

@@ -28,7 +28,12 @@ import {
   selectedSourceRange,
   type EditSnapshot,
 } from "./nodeEditing";
-import { organize, selectRange, type OrganizeKind } from "./organize";
+import {
+  moveNodeBefore,
+  organize,
+  selectRange,
+  type OrganizeKind,
+} from "./organize";
 import PlanningWorkspace, {
   PlanningNavigation,
   planningTitles,
@@ -55,6 +60,7 @@ import {
   AudioLines,
   BookOpen,
   Check,
+  ChevronLeft,
   ChevronDown,
   ChevronRight,
   ChevronsLeft,
@@ -124,6 +130,7 @@ import {
   orderedNodes,
   Project,
   resolvedBlocks,
+  removeTrashed,
   setState,
   splitText,
   StoryNode,
@@ -135,7 +142,6 @@ import {
   archiveBlob,
   hashBytes,
   publication,
-  publishBlob,
   readArchive,
   sharpness,
   toBase64,
@@ -147,12 +153,17 @@ import {
   deliver,
   edition,
   listProjects,
+  launchArchive,
   login,
   saveProject,
   publishProject,
   session,
 } from "./storage";
 import { useWorkspace } from "./useWorkspace";
+import GraphView, { type Outcome } from "./GraphView";
+import { storyCopy } from "./graph";
+import { deleteGraph, graphSnapshotLimit } from "./graphHistory";
+import { defaultVersions, hasVersions, type VersionOptions } from "./versionPublication";
 
 type Modal =
   | "new"
@@ -164,6 +175,8 @@ type Modal =
   | "template"
   | "resource"
   | "archiveConflict"
+  | "graph"
+  | "saveAsMain"
   | "find"
   | "settings"
   | "tutorial"
@@ -356,6 +369,7 @@ export default function App() {
   const [projectTemplate, setProjectTemplate] = useState("");
   const [templateSearch, setTemplateSearch] = useState("");
   const [archiveConflict, setArchiveConflict] = useState<Project | null>(null);
+  const [saveAsError, setSaveAsError] = useState("");
   const [hiddenRecent, setHiddenRecent] = useState<string[]>(() => {
     try {
       return JSON.parse(localStorage.getItem("storytracks-hidden") || "[]");
@@ -485,7 +499,12 @@ export default function App() {
         );
       } catch {}
       const chapter = orderedChapters(project)[0]?.id || "";
-      if (saved.chapter && !project.chapters.some((c) => c.id === saved.chapter)) {
+      if (
+        saved.chapter &&
+        !project.chapters.some(
+          (c) => c.id === saved.chapter && active(project, c, true),
+        )
+      ) {
         // The saved position may refer to a chapter in a replaced starter.
         delete saved.chapter;
         delete saved.selected;
@@ -493,12 +512,30 @@ export default function App() {
         delete saved.collapsed;
         delete saved.scroll;
       }
+      if (
+        saved.part &&
+        !project.sections.some((s) => s.id === saved.part && !s.trashed)
+      )
+        delete saved.part;
+      if (
+        saved.selected &&
+        !project.nodes.some(
+          (n) =>
+            n.id === saved.selected &&
+            active(project, n, true) &&
+            (saved.all || saved.part || n.chapterId === saved.chapter),
+        )
+      )
+        delete saved.selected;
       setView({
         ...initialView,
         left: window.innerWidth > 1100,
         right: window.innerWidth > 1100,
         chapter,
-        selected: project.nodes.find((n) => n.chapterId === chapter)?.id || "",
+        selected:
+          project.nodes.find(
+            (n) => n.chapterId === (saved.chapter || chapter) && !n.trashed,
+          )?.id || "",
         collapsed:
           project.nodes.length > 200
             ? project.chapters.filter((c) => c.id !== chapter).map((c) => c.id)
@@ -521,6 +558,15 @@ export default function App() {
     }
     setAuthenticated(true);
     let all = await refresh();
+    const launch = await launchArchive().catch((error) => {
+      notify(String(error));
+      return null;
+    });
+    if (launch !== undefined) {
+      if (launch) await importArchive(launch);
+      setLoading(false);
+      return;
+    }
     if (!all.length && !localStorage.getItem("storytracks-initialized")) {
       const demo = await saveProject(demoProject(), 0);
       localStorage.setItem("storytracks-initialized", "1");
@@ -872,6 +918,7 @@ export default function App() {
       return;
     }
     if (type === "new") setProjectTemplate("");
+    if (type === "saveAsMain") setSaveAsError("");
     setFormName("");
     setFormText("");
     setModal(type);
@@ -901,6 +948,46 @@ export default function App() {
     await deliver(await archiveBlob(w.ref.current!));
     notify("Project backup ready. It includes suspended material and trash.");
   }
+  async function finishGraph(draft: Project, outcome: Outcome, name: string) {
+    await w.flush();
+    const source = w.ref.current!;
+    if (
+      outcome !== "replace" &&
+      (await listProjects()).some(
+        (x) => x.name.trim().toLowerCase() === name.trim().toLowerCase(),
+      )
+    )
+      throw new Error(
+        "Choose a new name. A project with this name already exists.",
+      );
+    const next =
+      outcome === "replace"
+        ? {
+            ...draft,
+            revision: source.revision,
+            name: source.name,
+            branchOf: source.branchOf,
+          }
+        : storyCopy(draft, name, outcome === "branch");
+    const saved = await saveProject(next, next.revision);
+    await openProject(saved);
+    setModal(null);
+    notify(
+      outcome === "replace"
+        ? "Story replaced. Earlier versions are in Graph view."
+        : outcome === "branch"
+          ? "Branch opened. Use Save as main story when ready."
+          : "New main story opened. Your branch is still available.",
+    );
+  }
+  function showGraph() {
+    if (handwritten)
+      return notify("Finish handwriting before opening Graph view.");
+    void run(async () => {
+      await w.flush();
+      startModal("graph");
+    });
+  }
   async function importArchive(file: File) {
     setBusy(true);
     await run(async () => {
@@ -914,6 +1001,8 @@ export default function App() {
       incoming.revision = 0;
       const saved = await saveProject(incoming, 0);
       await openProject(saved);
+      setModal(null);
+      notify("Backup imported as a saved project.");
     });
     setBusy(false);
   }
@@ -967,6 +1056,35 @@ export default function App() {
         ? view.collapsed.filter((x) => x !== id)
         : [...view.collapsed, id],
     });
+  }
+  function collapseControl(kind: "parts" | "chapters") {
+    if (!p) return null;
+    const ids = (kind === "parts" ? p.sections : p.chapters)
+      .filter((item) => active(p, item, true))
+      .map((item) => item.id);
+    const collapsed = new Set(view.collapsed);
+    const expand = ids.length > 0 && ids.every((id) => collapsed.has(id));
+    const Arrow =
+      kind === "parts"
+        ? expand
+          ? ChevronRight
+          : ChevronLeft
+        : expand
+          ? ChevronsRight
+          : ChevronsLeft;
+    return (
+      <IconButton
+        label={`${expand ? "Expand" : "Collapse"} all ${kind}`}
+        disabled={!ids.length}
+        onClick={() => {
+          for (const id of ids)
+            expand ? collapsed.delete(id) : collapsed.add(id);
+          updateView({ collapsed: [...collapsed] });
+        }}
+      >
+        <Arrow size={17} />
+      </IconButton>
+    );
   }
   function resize(side: "left" | "right", e: React.PointerEvent) {
     const start = e.clientX,
@@ -1211,7 +1329,10 @@ export default function App() {
                 My projects
               </button>
               <ChevronRight size={13} />
-              <span>{p.name}</span>
+              <span>
+                {p.branchOf ? "Branch · " : ""}
+                {p.name}
+              </span>
               <button
                 className="icon-button"
                 aria-label="Project menu"
@@ -1221,6 +1342,12 @@ export default function App() {
               </button>
               {menu && (
                 <div className="dropdown">
+                  <button onClick={showGraph}>Graph view</button>
+                  {p.branchOf && (
+                    <button onClick={() => startModal("saveAsMain")}>
+                      Save as main story
+                    </button>
+                  )}
                   <button
                     onClick={() => {
                       setFormName(p.name);
@@ -1391,7 +1518,8 @@ export default function App() {
                   >
                     <Map size={55} strokeWidth={0.7} />
                     <span>
-                      STORYTRACK / {String(index + 1).padStart(2, "0")}
+                      {project.branchOf ? "BRANCH" : "STORYTRACK"} /{" "}
+                      {String(index + 1).padStart(2, "0")}
                     </span>
                     <h3>{project.name}</h3>
                   </button>
@@ -1424,6 +1552,7 @@ export default function App() {
                           )
                             void run(async () => {
                               await deleteProject(project.id);
+                              await deleteGraph(project.id);
                               await refresh();
                             });
                         }}
@@ -1489,6 +1618,12 @@ export default function App() {
                     <span className="eyebrow">YOUR STORY, AT A GLANCE</span>
                     <h2>{planningTitles[workspaceTab]}</h2>
                   </div>
+                  {workspaceTab === "outline" && (
+                    <div className="outline-folds">
+                      {collapseControl("parts")}
+                      {collapseControl("chapters")}
+                    </div>
+                  )}
                   <IconButton
                     label="Collapse outline"
                     onClick={() => updateView({ left: false })}
@@ -1583,6 +1718,11 @@ export default function App() {
                       >
                         {organizing ? "Done organizing" : "Organize"}
                       </button>
+                      {!organizing && (
+                        <button className="button" onClick={showGraph}>
+                          Graph view
+                        </button>
+                      )}
                     </div>
                     {organizing && (
                       <OutlineOrganizer
@@ -1823,44 +1963,7 @@ export default function App() {
                                                 "text/storytracks-node",
                                               );
                                               if (id && id !== n.id)
-                                                change((d) => {
-                                                  const moving = d.nodes.find(
-                                                    (x) => x.id === id,
-                                                  )!;
-                                                  if (
-                                                    moving.chapterId !==
-                                                    n.chapterId
-                                                  )
-                                                    moveItem(
-                                                      d,
-                                                      id,
-                                                      0,
-                                                      n.chapterId,
-                                                    );
-                                                  let limit = d.nodes.length;
-                                                  while (limit-- > 0) {
-                                                    const siblings =
-                                                        d.nodes.filter(
-                                                          (x) =>
-                                                            x.chapterId ===
-                                                              n.chapterId &&
-                                                            !x.trashed,
-                                                        ),
-                                                      a = siblings.findIndex(
-                                                        (x) => x.id === id,
-                                                      ),
-                                                      b = siblings.findIndex(
-                                                        (x) => x.id === n.id,
-                                                      );
-                                                    if (a === b || a === b - 1)
-                                                      break;
-                                                    moveItem(
-                                                      d,
-                                                      id,
-                                                      a > b ? -1 : 1,
-                                                    );
-                                                  }
-                                                });
+                                                change((d) => moveNodeBefore(d, id, n.id));
                                             }}
                                           >
                                             {organizing &&
@@ -3812,6 +3915,94 @@ export default function App() {
           }}
         />
       )}
+      {modal === "graph" && p && (
+        <GraphView
+          source={p}
+          initial={view.selected || view.chapter}
+          goToNode={(id) => {
+            const node = p.nodes.find((n) => n.id === id);
+            if (!node) return;
+            const chapter = p.chapters.find((c) => c.id === node.chapterId)!;
+            setSearch("");
+            setModal(null);
+            setAnnotating(false);
+            editSnapshot.current = null;
+            updateView({
+              all: false,
+              collapsed: view.collapsed.filter(
+                (key) => key !== chapter.id && key !== chapter.sectionId,
+              ),
+            });
+            selectNode(node, true);
+            if (node.templateId || effective(p, node, "locked")) {
+              setEditing("");
+              return;
+            }
+            if (node.kind === "handwritten") {
+              setEditing("");
+              setHandwritten(id);
+            } else {
+              setEditing(id);
+              requestAnimationFrame(() =>
+                document
+                  .getElementById("node-" + id)
+                  ?.querySelector<HTMLTextAreaElement>(
+                    ".node-text-input, .node-edit textarea:not(.node-title-input)",
+                  )
+                  ?.focus({ preventScroll: true }),
+              );
+            }
+          }}
+          close={() => setModal(null)}
+          finish={finishGraph}
+        />
+      )}
+      {modal === "saveAsMain" && p?.branchOf && (
+        <ModalShell
+          title="Save as main story"
+          subtitle="Create a separate main story. Your branch and original story stay intact."
+          onClose={() => {
+            if (!busy) setModal(null);
+          }}
+        >
+          <form
+            onSubmit={async (e) => {
+              e.preventDefault();
+              setBusy(true);
+              try {
+                await finishGraph(p, "main", formName.trim());
+              } catch (error) {
+                setSaveAsError(
+                  error instanceof Error ? error.message : String(error),
+                );
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            {saveAsError && <p role="alert">{saveAsError}</p>}
+            <Field label="New story name">
+              <input
+                autoFocus
+                required
+                maxLength={200}
+                value={formName}
+                onChange={(e) => setFormName(e.target.value)}
+              />
+            </Field>
+            <div className="modal-footer">
+              <button
+                className="primary"
+                disabled={
+                  busy || !formName.trim() || formName.trim() === p.name
+                }
+              >
+                Save as main story
+              </button>
+            </div>
+          </form>
+        </ModalShell>
+      )}
       {modal === "find" && p && (
         <ModalShell
           title="Find / Replace"
@@ -4131,16 +4322,20 @@ export default function App() {
       )}
       {modal === "publish" && p && (
         <PublishModal
+          key={p.id}
           p={p}
           includeSuspended={includeSuspended}
           setIncludeSuspended={setIncludeSuspended}
           busy={busy}
           close={() => setModal(null)}
-          publish={() => {
+          publish={(versions) => {
             setBusy(true);
             void run(async () => {
               await w.flush();
-              await publishProject(w.ref.current!, includeSuspended);
+              const current = w.ref.current;
+              if (!current || current.id !== p.id)
+                throw new Error("Reopen Publish for the current story.");
+              await publishProject(current, includeSuspended, versions);
               setModal(null);
               notify("Your storytrack is ready.");
             }).finally(() => setBusy(false));
@@ -4183,26 +4378,7 @@ export default function App() {
                           "Permanently delete this item and its contents? This cannot be undone.",
                         )
                       )
-                        change((d) => {
-                          const target = getItem(d, i.id)!;
-                          assertEditable(d, target, true);
-                          const ids = new Set([
-                            i.id,
-                            ...[...d.chapters, ...d.nodes]
-                              .filter((x) =>
-                                ancestors(d, x).some((a) => a.id === i.id),
-                              )
-                              .map((x) => x.id),
-                          ]);
-                          d.sections = d.sections.filter((x) => !ids.has(x.id));
-                          d.chapters = d.chapters.filter((x) => !ids.has(x.id));
-                          d.nodes = d.nodes.filter((x) => !ids.has(x.id));
-                          d.notes = d.notes.filter((x) => !ids.has(x.ownerId));
-                          if (d.annotations)
-                            d.annotations = d.annotations.filter(
-                              (x) => !ids.has(x.ownerId),
-                            );
-                        });
+                        change((d) => removeTrashed(d,i.id));
                     }}
                   >
                     <Trash2 size={14} />
@@ -4442,10 +4618,12 @@ function PublishModal({
   setIncludeSuspended: (v: boolean) => void;
   busy: boolean;
   close: () => void;
-  publish: () => void;
+  publish: (versions: VersionOptions) => void;
   backup: () => void;
 }) {
   const [formatted, setFormatted] = useState(true);
+  const [versions, setVersions] = useState(defaultVersions);
+  const packaged = hasVersions(versions);
   let out;
   try {
     out = publication(p, includeSuspended);
@@ -4494,11 +4672,16 @@ function PublishModal({
       <div className="export-filename">
         <FileText size={19} />
         <div>
-          <b>{out.name}-st.md</b>
+          <b>
+            {out.name}
+            {packaged ? "-versions.zip" : "-st.md"}
+          </b>
           <p>
-            {out.history || out.assets.length
-              ? "Downloaded in a ZIP with companion material and relative asset links."
-              : "A single Markdown document, readable anywhere."}
+            {packaged
+              ? "The ZIP puts the story shown in the preview in the main folder."
+              : out.history || out.assets.length
+                ? "Downloaded in a ZIP with companion material and relative asset links."
+                : "A single Markdown document, readable anywhere."}
           </p>
         </div>
       </div>
@@ -4510,6 +4693,34 @@ function PublishModal({
         />
         Include suspended material (clearly labeled)
       </label>
+      <fieldset className="publish-versions" disabled={busy}>
+        <legend>Versions</legend>
+        {([
+          ["revisions", "Include all revisions"],
+          ["branches", "Include all branches"],
+          ["history", "Include version history"],
+        ] as const).map(([key, label]) => (
+          <label className="check-label" key={key}>
+            <input
+              type="checkbox"
+              checked={versions[key]}
+              onChange={(e) =>
+                setVersions({ ...versions, [key]: e.target.checked })
+              }
+            />
+            {label}
+          </label>
+        ))}
+        <p>
+          {versions.revisions
+            ? `Exports up to ${graphSnapshotLimit} graph snapshots per included story from this device. Earlier drafts may contain material removed later. `
+            : "Revisions are graph snapshots saved on this device. "}
+          {versions.branches &&
+            "The branches folder includes all linked stories, including the original when publishing a branch. "}
+          {versions.history &&
+            "The timeline lists linked story names, branch relationships, dates and graph actions."}
+        </p>
+      </fieldset>
       <details className="export-preview">
         <summary>Preview the storytrack</summary>
         <div className="preview-switch" role="group" aria-label="Preview view">
@@ -4566,14 +4777,17 @@ function PublishModal({
         )}
       </details>
       <p className="small-note">
-        Trash is always excluded. This publishes a snapshot of your outline, not
-        generated prose. Nothing is uploaded.
+        Each version excludes its own trash. Nothing is uploaded.
       </p>
       <div className="modal-footer">
         <button className="text-button" onClick={backup}>
           Need an editable backup?
         </button>
-        <button className="primary" disabled={busy} onClick={publish}>
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => publish(versions)}
+        >
           {busy ? (
             <LoaderCircle size={16} className="spin" />
           ) : (

@@ -27,6 +27,9 @@
   "bundle": {
     "active": true,
     "targets": ["msi"],
+    "fileAssociations": [
+      { "ext": ["storytracks"], "name": "StoryTracks", "description": "StoryTracks project backup" }
+    ],
     "icon": ["icons/icon.ico"],
     "windows": {
       "webviewInstallMode": {

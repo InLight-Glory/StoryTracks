@@ -16,11 +16,29 @@ Desktop projects live under `%LOCALAPPDATA%/com.storytracks.desktop/`, outside t
 
 The first launch opens a sample story and a skippable tutorial covering navigation, panel controls, writing guidance, nodes, notes, and publishing. Reopen it from **Settings → First-time tutorial → Open tutorial**. Use **My projects → New project** for your own work. Click a node title to edit it, use the eye icon to bring it into view, and open its settings for weights, transitions, lock/suspend controls, and keyboard-accessible move actions. Double-click story text to edit at that position: the card keeps its reading dimensions and canvas position, and the clicked text block receives the caret at the corresponding Markdown source offset. Writing fields grow as you type; **Done** returns to the reading view. **Publish** exports a readable snapshot; **Backup** preserves the editable project, templates, suspended content, trash, and attachments.
 
+The web editions use the persistent `storytracks-local` cookie to remember a visit. Delete it and reload to reset the tutorial, theme, fonts, hidden recent projects, and saved workspace positions. Saved stories stay in the library; with an existing library, the page opens at My projects instead of reopening the last story. Desktop preferences are unaffected. Unedited copies of the old sample upgrade to the Matthew 13 story, even if saved more than once; edited copies are preserved.
+
 The canvas has three areas: **Sub-context** on the left, the main story in the center, and **Highlight** on the right. Select a node to see its connected notes: Sub-context holds the author's thoughts and feelings; Highlight holds commentary and comments. Both areas identify their connected node, allow reassignment, and respect node locks. Notes travel with backups and can be individually included in publication; suspended or trashed nodes' notes follow the same inclusion rules as their node. Earlier project-wide cards remain under **Unlinked notes** until you choose a node for them.
 
 New projects can start from **Hero’s journey, Science fiction, Mystery, Self-help, Fantasy, or Memoir** templates. Each creates chapter headings and a guided workbook of questions to answer. Use the left panel's **Project guide** tab to answer prompts, add other guides without replacing existing work, and send an answer to an outline chapter.
 
 The left panel also includes **World building** (places, cultures, history, institutions, technology/magic, daily life, and beliefs) and **Questions**. The latter is the **What was the question?** system: enter a statement or quote with attribution, generate editable question starters, select or write the underlying question, explore insights and alternative answers, identify readers who share the question, and draft a marketing hook. Suggestions use local language patterns; they are hypotheses for you to refine, not AI analysis or claims about the source author's intentions. All planning content autosaves, supports undo, travels in backups, and has explicit publication inclusion controls.
+
+## Graph view and branches
+
+Use the single left chevron in the outline heading to collapse every part and the double chevron to collapse every chapter. Click again to expand that level. The two levels remember their states independently.
+
+Choose **Graph view** beside **Organize** or in the project menu. Select a card to inspect or edit it. Drag cards to arrange the board, drag the background to pan, and use the wheel to zoom. **Fit** shows the whole board. Use **Move up**, **Move down**, or the parent selector to change the reading order. Copying a part or chapter includes its contents. **Trash** uses the normal project trash. Dashed links suggest related nodes based on shared words. The inspector lists the terms and lets you adjust the minimum.
+
+Use **Structure** for ascending or descending rows and columns. Faint lines separate parts. Drag a part or chapter to move its entire group. Releasing the card saves a **Freeform** arrangement. Presets and dragging leave numbering and reading order intact. To reorder the story, use the right panel’s **Card** or **Outline** controls. The outline also offers bulk organization, search and replace, trash, and planning tools.
+
+Double-click a node or choose **Go to node** to open the writing canvas. For new or rewritten draft nodes this opens the draft writer instead. Choose **Write in graph** to edit multiple text blocks in the draft without leaving the board.
+
+The graph saves a separate draft on this device. Close and reopen it to resume. After canvas edits, the board retains its layout and carries over compatible draft changes. Conflicting edits remain available in **Graph snapshots**. The picker holds up to 40 snapshots per project in local IndexedDB. To roll back, select a snapshot, review the full story, then choose **Replace story**. Backups include the applied layout and branch identity. Local draft history stays on this device and is removed when you delete the project here or clear site data.
+
+**Branch** opens a separate working project. On a branch, **Save as main story** in the project menu saves the current project under a new name with its own identity. The same action in Graph view uses the selected draft. Both keep the branch and original.
+
+On Windows, open a `.storytracks` backup with the updated executable to import it at launch. If that project already exists, choose **Open existing** or **Import a copy**. The original backup file stays unchanged.
 
 ## Find and organize
 
@@ -55,6 +73,12 @@ All eight themes use a subtle background on every even-numbered right-panel sect
 ## Publication preview and text resources
 
 Open **Publish → Preview the storytrack** and switch between **Formatted** and **Plain text** to inspect the same Markdown snapshot. The view switch does not alter publication output. Formatted preview shows packaged images and keeps links inert.
+
+The three **Versions** options start off each time you open Publish. Choosing any of them creates a ZIP with the selected story in `main/` and shared attachments in `assets/`. Review the ZIP before sharing. Each version follows its own publication settings and excludes its own trash, so an older draft may contain text removed later.
+
+- **Include all revisions** adds a Markdown publication for each graph snapshot retained on this device, up to 40 per included story. The `revisions/` folder includes uncommitted drafts and alternate edits after Undo. It covers the selected story unless you also include branches. Layout changes alone can produce identical Markdown.
+- **Include all branches** puts other linked stories in `branches/`, including the original when publishing from a branch. An independent **Save as main story** copy stays separate.
+- **Include version history** adds `version-history.md` with linked story names, branch relationships, saved revision numbers, dates and local graph actions. This option alone adds no other story text.
 
 Published Markdown is arranged for developing the book: each node is immediately followed by its included **Author’s thoughts** and **Commentary**, displayed as labeled blockquotes. Project, section, and chapter notes appear with their respective scope, including notes on empty sections. Writing guidance and node settings use readable lists, with effective chapter guidance above its nodes. General resources remain under **Reference material**; historical transcripts retain their companion document. Notes still follow their owner’s suspension/trash rules and individual publication choices.
 

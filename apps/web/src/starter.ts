@@ -38,7 +38,8 @@ function fingerprint(project: Project) {
 export async function replacementStarter(
   project: Project,
 ): Promise<Project | undefined> {
-  if (project.name !== legacyTitle || project.revision !== 1) return;
+  if (project.name !== legacyTitle) return;
+  // Saving alone can increase the revision. Compare content to protect edits.
   if ((await fingerprint(project)) !== legacyFingerprint) return;
 
   const replacement = demoProject();

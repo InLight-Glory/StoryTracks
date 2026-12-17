@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 use serde_json::Value;
-use std::{io::Write, sync::Mutex};
+use std::{
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 use storytracks_core::Store;
 use tauri::Manager;
 mod fonts;
@@ -11,6 +15,64 @@ async fn list_system_fonts() -> Result<Vec<String>, String> {
         .map_err(|e| e.to_string())?
 }
 struct AppState(Mutex<Store>);
+// Only accept the file handed to this process by the shell. The webview
+// cannot provide a path or request a second read on reload.
+struct LaunchArchive(Mutex<Option<PathBuf>>);
+
+fn read_launch_archive(path: &Path) -> Result<Vec<u8>, String> {
+    const LIMIT: u64 = 150 * 1024 * 1024;
+    if !path
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("storytracks"))
+        || !path.is_file()
+    {
+        return Err("Choose a .storytracks backup file.".into());
+    }
+    let file = std::fs::File::open(path).map_err(|e| format!("Could not open backup. {e}"))?;
+    let mut bytes = Vec::new();
+    file.take(LIMIT + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() as u64 > LIMIT {
+        return Err("Archive exceeds the 150 MB limit.".into());
+    }
+    if bytes.is_empty() {
+        return Err("The StoryTracks backup is empty.".into());
+    }
+    Ok(bytes)
+}
+
+#[tauri::command]
+async fn take_launch_archive(
+    state: tauri::State<'_, LaunchArchive>,
+) -> Result<tauri::ipc::Response, String> {
+    let path = state
+        .0
+        .lock()
+        .map_err(|_| "Launch file unavailable")?
+        .take();
+    let bytes = match path {
+        Some(path) => tauri::async_runtime::spawn_blocking(move || read_launch_archive(&path))
+            .await
+            .map_err(|e| e.to_string())??,
+        None => Vec::new(),
+    };
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+#[test]
+fn launch_backup_requires_a_nonempty_storytracks_file() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("My book.STORYTRACKS");
+    assert!(read_launch_archive(&path).is_err());
+    std::fs::write(&path, []).unwrap();
+    assert!(read_launch_archive(&path).is_err());
+    std::fs::write(&path, b"archive").unwrap();
+    assert_eq!(read_launch_archive(&path).unwrap(), b"archive");
+    let other = path.with_extension("txt");
+    std::fs::rename(&path, &other).unwrap();
+    assert!(read_launch_archive(&other).is_err());
+}
 #[tauri::command]
 fn list_projects(state: tauri::State<AppState>) -> Result<Vec<Value>, String> {
     state.0.lock().map_err(|_| "Storage unavailable")?.list()
@@ -116,10 +178,16 @@ fn main() {
             let dir = app.path().app_local_data_dir()?;
             let store = Store::open(dir).map_err(std::io::Error::other)?;
             app.manage(AppState(Mutex::new(store)));
+            let path = std::env::args_os().skip(1).map(PathBuf::from).find(|p| {
+                p.extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("storytracks"))
+            });
+            app.manage(LaunchArchive(Mutex::new(path)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             list_system_fonts,
+            take_launch_archive,
             list_projects,
             save_project,
             delete_project,

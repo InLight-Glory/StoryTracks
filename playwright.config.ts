@@ -8,7 +8,18 @@ export default defineConfig({
     channel: "msedge",
     baseURL,
     storageState: {
-      cookies: [],
+      cookies: [
+        {
+          name: "storytracks-local",
+          value: "1",
+          domain: "127.0.0.1",
+          path: "/",
+          expires: -1,
+          httpOnly: false,
+          secure: false,
+          sameSite: "Lax",
+        },
+      ],
       origins: [
         {
           origin: baseURL,

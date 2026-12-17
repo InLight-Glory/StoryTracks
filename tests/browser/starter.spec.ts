@@ -11,7 +11,7 @@ test("opening an older library replaces its original starter and preserves an ed
 }) => {
   const original = duplicateProject(legacy);
   original.name = legacy.name;
-  original.revision = 1;
+  original.revision = 7;
   const edited = duplicateProject(original);
   edited.name = legacy.name;
   edited.revision = 1;
@@ -80,7 +80,7 @@ test("opening an older library replaces its original starter and preserves an ed
     expect(projects).toHaveLength(2);
     expect(projects.find((p) => p.id === original.id)).toMatchObject({
       name: "The Parable of the Sower",
-      revision: 2,
+      revision: 8,
     });
     expect(projects.find((p) => p.id === edited.id)).toEqual(edited);
   }

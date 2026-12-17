@@ -22,11 +22,15 @@ export const safeName = (name: string) => {
       .slice(0, 100) || "Untitled";
   return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(n) ? "_" + n : n;
 };
-const heading = (text: string) =>
+export const heading = (text: string) =>
   text.replace(/[\r\n]+/g, " ").replace(/[\\`*_{}\[\]<>#]/g, "\\$&");
-const assetPath = (a: Project["assets"][number]) =>
+export const assetPath = (a: Project["assets"][number]) =>
   `assets/${a.id}.${({ "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/gif": "gif", "audio/mpeg": "mp3", "audio/wav": "wav", "audio/ogg": "ogg", "audio/mp4": "m4a", "application/pdf": "pdf", "text/plain": "txt", "text/markdown": "md" } as Record<string, string>)[a.mediaType] || "bin"}`;
-export function publication(p: Project, includeSuspended = false) {
+export function publication(
+  p: Project,
+  includeSuspended = false,
+  pathForAsset = assetPath,
+) {
   const name = safeName(p.name),
     used = new Set<string>();
   const media = (assetId: string, label: string, img = false) => {
@@ -36,7 +40,7 @@ export function publication(p: Project, includeSuspended = false) {
         "An attachment is missing. Restore it before publishing.",
       );
     used.add(a.id);
-    return `${img ? "!" : ""}[${heading(label || a.filename)}](${assetPath(a)})`;
+    return `${img ? "!" : ""}[${heading(label || a.filename)}](${pathForAsset(a)})`;
   };
   const lines = [
     "---",
@@ -253,6 +257,11 @@ export async function verifyAssets(p: Project) {
       throw new Error(`Attachment is damaged: ${a.filename}`);
   }
 }
+export function writeMarkdown(zip: JSZip, out: ReturnType<typeof publication>) {
+  zip.file(out.name + "-st.md", out.markdown);
+  if (out.history) zip.file(out.name + "-history.md", out.history);
+}
+
 export async function publishBlob(
   p: Project,
   includeSuspended = false,
@@ -266,8 +275,7 @@ export async function publishBlob(
       blob: new Blob([out.markdown], { type: "text/markdown;charset=utf-8" }),
     };
   const zip = new JSZip();
-  zip.file(out.name + "-st.md", out.markdown);
-  if (out.history) zip.file(out.name + "-history.md", out.history);
+  writeMarkdown(zip, out);
   for (const a of out.assets) zip.file(assetPath(a), a.data, { base64: true });
   return {
     filename: out.name + "-storytrack.zip",

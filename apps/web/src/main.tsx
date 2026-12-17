@@ -8,6 +8,8 @@ import "./formatting.css";
 import "./themes.css";
 import "./drawing.css";
 import { applyTheme, loadTheme } from "./themes";
+import { initializeVisitor } from "./visitor";
+initializeVisitor();
 applyTheme(loadTheme());
 createRoot(document.getElementById("root")!).render(
   <React.StrictMode>

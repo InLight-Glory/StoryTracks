@@ -1,5 +1,10 @@
 import { Project, validateProject } from "./domain";
 import { publishBlob } from "./export";
+import {
+  defaultVersions,
+  hasVersions,
+  versionPublication,
+} from "./versionPublication";
 declare global {
   interface Window {
     __TAURI_INTERNALS__?: unknown;
@@ -52,6 +57,11 @@ export async function listProjects(): Promise<Project[]> {
     r.onerror = () => reject(r.error);
   });
 }
+export async function launchArchive() {
+  if (edition !== "desktop") return;
+  const bytes = await invoke<ArrayBuffer>("take_launch_archive");
+  if (bytes.byteLength) return new File([bytes], "Launch.storytracks");
+}
 export async function saveProject(
   p: Project,
   expectedRevision: number,
@@ -102,6 +112,8 @@ export async function deleteProject(id: string) {
 }
 export async function deliver(result: { filename: string; blob: Blob }) {
   if (edition === "desktop") {
+    if (result.blob.size > 200 * 1024 * 1024)
+      throw new Error("Export exceeds the 200 MB limit.");
     const saved = await invoke<boolean>("write_export", {
       filename: result.filename,
       bytes: Array.from(new Uint8Array(await result.blob.arrayBuffer())),
@@ -119,7 +131,18 @@ export async function deliver(result: { filename: string; blob: Blob }) {
 export async function publishProject(
   project: Project,
   includeSuspended: boolean,
+  versions = defaultVersions,
 ) {
+  if (hasVersions(versions)) {
+    return deliver(
+      await versionPublication(
+        project,
+        await listProjects(),
+        includeSuspended,
+        versions,
+      ),
+    );
+  }
   if (edition === "desktop") {
     const saved = await invoke<boolean>("publish_project", {
       id: project.id,

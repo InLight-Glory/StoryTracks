@@ -12,6 +12,27 @@ import {
 } from "./domain";
 
 export type OrganizeKind = "nodes" | "chapters" | "sections";
+export function moveNodeBefore(p: Project, id: string, targetId: string) {
+  const node = p.nodes.find((n) => n.id === id);
+  const target = p.nodes.find((n) => n.id === targetId);
+  if (
+    !node ||
+    !target ||
+    node === target ||
+    !active(p, node, true) ||
+    !active(p, target, true)
+  )
+    return;
+  if (node.chapterId !== target.chapterId) moveItem(p, id, 0, target.chapterId);
+  const siblings = p.nodes.filter(
+    (n) => n.chapterId === target.chapterId && !n.trashed,
+  );
+  const from = siblings.indexOf(node),
+    to = siblings.indexOf(target);
+  const destination = from < to ? to - 1 : to;
+  for (let i = 0; i < Math.abs(destination - from); i++)
+    moveItem(p, id, Math.sign(destination - from));
+}
 export function selectRange(
   ids: string[],
   ordered: string[],
